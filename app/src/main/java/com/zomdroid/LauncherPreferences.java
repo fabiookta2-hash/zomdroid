@@ -4,6 +4,7 @@ import static android.content.Context.MODE_PRIVATE;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -22,17 +23,81 @@ public class LauncherPreferences {
     private VulkanDriver vulkanDriver = VulkanDriver.SYSTEM_DEFAULT;
     private boolean isDebug = false;
     private AudioAPI audioAPI = AudioAPI.AAUDIO;
+    private boolean deviceRendererMigrated = false;
 
     LauncherPreferences() {
-        if (isKgslSupported()) {
+        this.deviceRendererMigrated = true;
+        if (isAdrenoDevice()) {
             this.renderer = Renderer.ZINK_ZFA;
             this.vulkanDriver = VulkanDriver.FREEDRENO;
+        } else {
+            // Mali/other non-Adreno GPUs: GL4ES is the supported path in Zomdroid.
+            // Freedreno (ZINK_ZFA) is Adreno-only and crashes during texture loading on Mali.
+            this.renderer = Renderer.GL4ES;
+            this.vulkanDriver = VulkanDriver.SYSTEM_DEFAULT;
+            this.renderScale = 0.6f;
         }
     }
 
     private static boolean isKgslSupported() {
         File kgsl = new File("/dev/kgsl-3d0");
         return kgsl.exists();
+    }
+
+    private static String sysProp(String key) {
+        try {
+            Class<?> clazz = Class.forName("android.os.SystemProperties");
+            Object value = clazz.getMethod("get", String.class).invoke(null, key);
+            return value == null ? "" : value.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static boolean isAdrenoDevice() {
+        if (!isKgslSupported()) {
+            return false;
+        }
+        String sig = (sysProp("ro.soc.model") + " " + sysProp("ro.soc.manufacturer") + " "
+                + sysProp("ro.hardware") + " " + Build.HARDWARE + " " + Build.BOARD + " " + Build.MANUFACTURER)
+                .toLowerCase();
+        return sig.contains("qualcomm") || sig.contains("adreno") || sig.contains("snapdragon")
+                || sig.contains("qcom") || sig.contains("sm8") || sig.contains("sm7");
+    }
+
+    /**
+     * One-time migration for preferences saved by older builds on non-Adreno devices.
+     * Older defaults could select ZINK_ZFA + Freedreno on Mali GPUs, which force-closes
+     * during texture loading. After this runs once, users may override manually.
+     */
+    private void migrateForDevice() {
+        if (deviceRendererMigrated) {
+            return;
+        }
+        boolean changed = false;
+        if (!isAdrenoDevice()) {
+            if (renderer == Renderer.ZINK_ZFA) {
+                renderer = Renderer.GL4ES;
+                changed = true;
+            }
+            if (vulkanDriver == VulkanDriver.FREEDRENO) {
+                vulkanDriver = VulkanDriver.SYSTEM_DEFAULT;
+                changed = true;
+            }
+            if (renderScale <= 0f || renderScale > 0.65f) {
+                renderScale = 0.6f;
+                changed = true;
+            }
+        }
+        if (renderScale <= 0f) {
+            renderScale = 0.6f;
+            changed = true;
+        }
+        deviceRendererMigrated = true;
+        changed = true;
+        if (changed) {
+            saveToPreferences();
+        }
     }
 
     public static void init(@NonNull Context context) {
@@ -48,6 +113,7 @@ public class LauncherPreferences {
         launcherPreferences.sharedPreferences = sharedPreferences;
         launcherPreferences.gson = gson;
         singleton = launcherPreferences;
+        launcherPreferences.migrateForDevice();
     }
 
     @Nullable
