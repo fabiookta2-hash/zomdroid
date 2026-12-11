@@ -35,11 +35,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.zomdroid"
+        applicationId = "com.deadzone.zomdroid"
         minSdk = 30
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.0-deadzone.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
